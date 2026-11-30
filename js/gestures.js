@@ -10,21 +10,24 @@ const mid = (a, b) => ({x: (a.x + b.x) / 2, y: (a.y + b.y) / 2});
 const add = (a, b) => ({x: a.x + b.x, y: a.y + b.y});
 const sub = (a, b) => ({x: a.x - b.x, y: a.y - b.y});
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const avg = a => a.reduce((s, v) => s + v, 0) / a.length;
 const FINGERS = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
 
 // leitura estática de uma mão: dedos levantados e punho
 export function readPose(pts, world, cfg) {
   const f = cfg.finger, p = world || pts, size = dist(p[0], p[9]) || 1;
-  let up = 0, curled = 0;
+  let up = 0; const bent = [];
   for (const [m, a, b, c] of FINGERS) {
     const straight = dist(p[m], p[c]) / (dist(p[m], p[a]) + dist(p[a], p[b]) + dist(p[b], p[c]) || 1);
     const tip = dist(p[c], p[0]), pip = dist(p[a], p[0]);
     if (tip > pip * f.tipOverPip && straight > f.straight) up++;
-    if (tip < pip * f.curl) curled++;
+    bent.push(tip < pip * f.curl);
   }
   const thumb = dist(p[4], p[17]) > dist(p[2], p[17]) * f.thumbOut && dist(p[4], p[5]) > f.thumbAway * size;
   // o polegar só decide entre 4 e 5: nos outros números ele é ruidoso demais
-  return {count: up === 4 && thumb ? 5 : up, fist: curled === 4, indexCurled: dist(p[8], p[0]) < dist(p[6], p[0]) * f.curl};
+  // numa pinça de verdade o indicador também dobra: o que separa do punho é o quanto a ponta recolhe para o pulso
+  const reach = dist(p[8], p[0]) / size, others = bent[1] && bent[2] && bent[3], allBent = others && bent[0];
+  return {count: up === 4 && thumb ? 5 : up, fist: allBent && reach < f.fistReach, reach, allBent, indexBent: bent[0], othersBent: others};
 }
 
 const newSel = () => ({cand: -1, t: 0, n: 0, p: 0, done: 0, until: 0, blocked: null});
@@ -33,12 +36,14 @@ export class GestureEngine {
   constructor(cfg, bus) {
     this.cfg = cfg; this.bus = bus; this.leftHanded = false; this.unit = 800;
     this.tracks = []; this.mode = 'idle'; this.nextId = 1;
+    this.best = {draw: null, tools: null};                    // diagnóstico: a leitura mais perto de pinça, por papel
     this.view = {hands: [], cursor: null, mode: 'idle'};      // o que o render mostra
   }
   // câmera fechada, detector caiu ou troca de mão dominante
   reset() {
     if (this.mode === 'draw') this.bus.emit('penUp', {source: 'hand'});
     this.mode = 'idle'; this.tracks = []; this.drawer = null;
+    this.best = {draw: null, tools: null};
     this.bus.emit('cursor', {source: 'hand', visible: false});
     this.view = {hands: [], cursor: null, mode: 'idle'};
   }
@@ -60,8 +65,13 @@ export class GestureEngine {
     this.view.mode = this.mode;
     this.view.zoom = this.mode === 'zoom' && D && S ? {a: mid(D.pts[4], D.pts[8]), b: mid(S.pts[4], S.pts[8])} : null;
     this.view.hands = this.tracks.filter(k => k.live).map(k => ({role: k === D ? 'draw' : 'tools', pts: k.pts, size: k.size,
-      pinch: k.pinch, count: k.pose.count, fist: k.pose.fist && !k.pinch, ratio: k.ratio, cm: k.cm,
+      pinch: k.pinch, count: k.pose.count, fist: k.pose.fist && !k.pinch, ratio: k.ratio, cm: k.cm, lim: k.lim, blocks: k.blocks,
       selP: k === S ? k.sel.p : 0, fistP: k.fistP}));
+    for (const {role, ratio, cm, lim, blocks} of this.view.hands) {
+      const b = this.best[role], score = Math.max(ratio / lim.in2, cm === null ? 0 : cm / 100 / lim.in3);
+      if (!b || score <= b.score) this.best[role] = {score, t, ratio, cm, lim, blocks};
+    }
+    for (const r in this.best) if (this.best[r] && t - this.best[r].t > this.cfg.pinch.bestMs) this.best[r] = null;
   }
 
   /* ---------- identidade das mãos ---------- */
@@ -94,8 +104,8 @@ export class GestureEngine {
   #newTrack(h, t) {
     const k = this.cfg.cursor;
     return {id: this.nextId++, live: true, pts: h.pts, prevPts: null, world: h.world || null, size: h.size, t, gap: 0,
-      vote: h.label === 'Right' ? 1 : -1, role: null, pinch: false, flip: 0, pinchT: -1e9, tipPrev: null, ratio: 1, cm: null,
-      pose: {count: 0, fist: false, indexCurled: false}, filt: new OneEuro2(k.minCutoff, k.beta, k.dCutoff), hist: [], out: null,
+      vote: h.label === 'Right' ? 1 : -1, role: null, pinch: false, hits: [], flip: 0, pinchT: -1e9, palmPrev: null, ratio: 1, cm: null, blocks: [], lim: null,
+      pose: {count: 0, fist: false, reach: 2, allBent: false, indexBent: false, othersBent: false}, reaches: [], sides: [], tucked: false, filt: new OneEuro2(k.minCutoff, k.beta, k.dCutoff), hist: [], out: null,
       anchor: null, mid0: null, closing: null, closeDone: false, offset: null, sel: newSel(),
       fistT: 0, fistLast: -1e9, fistN: 0, fistArmed: true, fistP: 0};
   }
@@ -126,22 +136,39 @@ export class GestureEngine {
   #read(tr, t) {
     const c = this.cfg.pinch, {pts, world} = tr;
     tr.pose = readPose(pts, world, this.cfg);
-    tr.ratio = dist2(pts[4], pts[8]) / tr.size;
-    const m = c.use3d && world ? dist(world[4], world[8]) : null;
+    // média curta contra o ruído; a leitura do momento só decide sozinha se passar com folga
+    tr.reaches = [...(tr.gap < 200 ? tr.reaches : []), tr.pose.reach].slice(-4);
+    const reach = avg(tr.reaches), tk = tr.pose.othersBent ? c.tuckFist : c.tuck;
+    tr.tucked = tr.pose.indexBent && (reach < tk || tr.pose.reach < tk - .06);
+    // com os dedos para a câmera, 0–9 encolhe na imagem; a largura da palma segura a escala
+    tr.ratio = dist2(pts[4], pts[8]) / Math.max(tr.size, dist2(pts[5], pts[17]) * c.palmRatio);
+    const m = c.use3d && world ? dist(world[4], world[8]) : null, k = c.sens;
     tr.cm = m === null ? null : m * 100;
+    const n2 = m !== null && m < c.near3d ? c.near2d : 1;
+    const lim = tr.lim = {in2: c.in2d * k * n2, out2: c.out2d * k * n2, in3: c.in3d * k, out3: c.out3d * k};
     const d = (i, j) => world ? dist(world[i], world[j]) : dist2(pts[i], pts[j]);
-    const tipToTip = d(4, 8) < Math.min(d(4, 6), d(4, 7));
-    // movimento por leitura; depois de um sumiço não há leitura anterior confiável
-    const move = tr.tipPrev && tr.gap < 200 ? dist2(pts[8], tr.tipPrev) / tr.size : 0;
-    tr.tipPrev = pts[8];
-    const open = tr.ratio > c.out2d || (m !== null && m > c.out3d);
-    const closed = tr.ratio < c.in2d && (m === null || m < c.in3d) && tipToTip && !tr.pose.fist && !tr.pose.indexCurled && move < c.maxMove;
-    const raw = tr.pinch ? !open : closed;
-    if (raw === tr.pinch) tr.flip = 0;
-    else if (++tr.flip >= (raw ? c.framesIn : c.framesOut)) {
-      tr.pinch = raw; tr.flip = 0;
-      if (raw) tr.pinchT = t;
-      else { tr.sel.until = t + this.cfg.select.cooldownMs; tr.sel.blocked = -1; }   // abrir a pinça não pode escolher ferramenta
+    const palm = {x: (pts[0].x + pts[5].x + pts[17].x) / 3, y: (pts[0].y + pts[5].y + pts[17].y) / 3};
+    // velocidade da palma (a ponta do dedo anda sozinha ao fechar a pinça); depois de um sumiço não há leitura anterior
+    const speed = tr.palmPrev && tr.gap > 0 && tr.gap < 200 ? dist2(palm, tr.palmPrev) / tr.size / (tr.gap / 1000) : 0;
+    tr.palmPrev = palm;
+    const b = tr.blocks = [];                                   // por que não é pinça (aparece no diagnóstico)
+    if (tr.ratio >= lim.in2) b.push('longe na imagem');
+    if (m !== null && m >= lim.in3) b.push('longe em cm');
+    tr.sides = [...(tr.gap < 200 ? tr.sides : []), Math.min(2, d(4, 8) / (Math.min(d(4, 6), d(4, 7)) || 1e-6))].slice(-3);
+    if (avg(tr.sides) >= c.tipMargin && tr.sides.at(-1) >= c.tipSure) b.push('polegar na lateral');
+    if (tr.tucked) b.push(tr.pose.allBent ? 'punho' : 'indicador recolhido');
+    if (speed >= c.maxSpeed) b.push('mão rápida');
+    if (!tr.pinch) {
+      tr.flip = 0;
+      tr.hits = [...tr.hits, !b.length].slice(-c.windowIn);
+      if (!b.length && tr.hits.filter(Boolean).length >= c.framesIn) { tr.pinch = true; tr.pinchT = t; tr.hits = []; }
+      return;
+    }
+    tr.byFist = tr.pose.allBent && reach < (avg(tr.sides) >= c.tipMargin ? c.tuckOutSide : c.tuckOut);
+    if (!(tr.ratio > lim.out2 || (m !== null && m > lim.out3) || tr.byFist)) tr.flip = 0;
+    else if (++tr.flip >= c.framesOut) {
+      tr.pinch = false; tr.flip = 0;
+      tr.sel.until = t + this.cfg.select.cooldownMs; tr.sel.blocked = -1;   // abrir a pinça não pode escolher ferramenta
     }
   }
 
@@ -152,7 +179,8 @@ export class GestureEngine {
       const jumped = D?.live && D.gap > 120 && D.prevPts && dist2(D.pts[9], D.prevPts[9]) > c.cursor.maxJump * D.size;
       if (D !== this.drawer) this.#endDraw('penUp', 'release');            // mão sumiu de vez: o que já desenhou fica
       else if (jumped) this.#endDraw('penUp', 'release', D, t);
-      else if (!D.pinch) this.#endDraw('penUp', 'idle', D, t);
+      else if (!D.pinch)                                                   // virou punho logo em seguida: era um punho se fechando
+        this.#endDraw(D.byFist && t - this.drawT <= c.pinch.fistCancelMs ? 'penCancel' : 'penUp', 'idle', D, t);
       else if (both && S.pinch && S.pinchT >= this.drawT && t - this.drawT <= c.twoHand.windowMs) {
         this.#endDraw('penCancel', 'idle', D, t); this.#startZoom(D, S, t);
       }
@@ -202,7 +230,7 @@ export class GestureEngine {
     tr.filt.reset(tip, t); tr.closing = null; tr.hist = []; tr.closeDone = true;
   }
   #cursor(tr, t) {
-    const c = this.cfg.cursor, tip = tr.pts[8], kn = tr.pts[5];
+    const c = this.cfg.cursor, tip = tr.pts[8], kn = tr.pts[5], closeRatio = c.closeRatio * Math.max(1, this.cfg.pinch.sens);
     if (this.mode === 'zoom' || this.mode === 'release') {
       tr.out = null; tr.hist = []; tr.offset = null; tr.closing = null; tr.filt.reset(null);
       return;
@@ -215,12 +243,12 @@ export class GestureEngine {
       }
     } else {
       tr.hist = tr.hist.filter(h => t - h.t <= c.closeWindowMs);
-      if (tr.ratio > c.closeRatio) tr.closeDone = false;
-      if (!tr.closing && !tr.closeDone && tr.ratio < c.closeRatio && tr.hist.length) {
+      if (tr.ratio > closeRatio) tr.closeDone = false;
+      if (!tr.closing && !tr.closeDone && tr.ratio < closeRatio && tr.hist.length) {
         const top = tr.hist.reduce((a, b) => b.r >= a.r ? b : a);
         if (top.r - tr.ratio > c.closeDrop) tr.closing = {t, out: top.out, kn: top.kn};
       }
-      if (tr.closing && (tr.ratio > c.closeRatio + .1 || t - tr.closing.t > c.closeMaxMs)) this.#leave(tr, t);
+      if (tr.closing && (tr.ratio > closeRatio + .1 || t - tr.closing.t > c.closeMaxMs)) this.#leave(tr, t);
       if (tr.closing) tr.out = add(tr.closing.out, sub(kn, tr.closing.kn));
       else {
         let p = tr.filt.next(tip, t, this.unit);
@@ -232,7 +260,7 @@ export class GestureEngine {
         tr.hist.push({t, r: tr.ratio, out: p, kn});
       }
     }
-    const visible = this.mode === 'draw' || !(tr.pose.fist || (tr.pose.indexCurled && !tr.closing));
+    const visible = this.mode === 'draw' || !(tr.pose.fist || (tr.tucked && !tr.closing));
     this.view.cursor = visible ? tr.out : null;
     this.bus.emit('cursor', {source: 'hand', visible, ...tr.out});
   }
@@ -243,7 +271,7 @@ export class GestureEngine {
     const c = this.cfg.select, s = S.sel, n = S.pose.fist ? 0 : S.pose.count;
     s.p = 0;
     // pinçando, quase pinçando, desenhando com a outra mão ou logo depois de uma pinça: não vale
-    const nearPinch = !S.pose.fist && S.ratio < this.cfg.pinch.out2d;
+    const nearPinch = !S.pose.fist && S.ratio < this.cfg.pinch.out2d * this.cfg.pinch.sens;
     if (this.mode !== 'idle' || S.pinch || nearPinch || t < s.until || D?.closing) { s.cand = -1; return; }
     if (n !== s.cand) { s.cand = n; s.t = t; s.n = 0; }
     s.n++;

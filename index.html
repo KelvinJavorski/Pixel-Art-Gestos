@@ -30,6 +30,11 @@ button:disabled{opacity:.35;cursor:default}
 #sHand{overflow:hidden;text-overflow:ellipsis}
 #sFps{margin-left:auto}
 
+#pinchDiag{position:fixed;left:0;right:0;top:calc(27px + env(safe-area-inset-top));pointer-events:none;background:rgba(23,19,41,.8);color:var(--dim);
+  padding:2px max(10px,env(safe-area-inset-right)) 4px max(10px,env(safe-area-inset-left));font:11px/1.45 var(--mono)}
+#pinchDiag div{white-space:pre;overflow:hidden;text-overflow:ellipsis;height:1.45em}
+#pinchDiag .now{color:var(--ink)}#pinchDiag .ok{color:var(--sun)}
+
 #bar{position:fixed;left:0;right:0;bottom:0;display:flex;flex-direction:column;gap:6px;background:var(--bg);border-top:2px solid var(--line);
   padding:8px max(10px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
 .row{display:flex;gap:6px;align-items:center}
@@ -105,6 +110,8 @@ button:disabled{opacity:.35;cursor:default}
   <span id="sColor"></span><b id="sTool"></b><span id="sHand"></span><span id="sFps"></span><span id="sVer"></span>
 </div>
 
+<div id="pinchDiag" hidden><div></div><div></div><div></div><div></div></div>
+
 <div id="bar">
   <div class="row" id="colors">
     <button id="swatchNow" title="Cor atual · abrir paleta" aria-label="Cor atual, abrir paleta"></button>
@@ -133,6 +140,8 @@ button:disabled{opacity:.35;cursor:default}
 
 <div id="settings" class="pop" hidden>
   <label>Câmera ao fundo <input type="range" id="oOpacity" min="5" max="100" step="5" aria-label="Opacidade da câmera"></label>
+  <label>Sensibilidade da pinça <input type="range" id="oSens" min="70" max="140" step="5" aria-label="Sensibilidade da pinça"><output id="vSens"></output></label>
+  <label><input type="checkbox" id="oDiag"> Diagnóstico da pinça</label>
   <label><input type="checkbox" id="oHide"> Esconder vídeo (gestos continuam)</label>
   <label><input type="checkbox" id="oGrid"> Mostrar grade</label>
   <label><input type="checkbox" id="oSkel"> Mostrar esqueleto das mãos</label>
@@ -166,20 +175,20 @@ button:disabled{opacity:.35;cursor:default}
 
 <script type="importmap">
 {"imports": {
-  "./js/main.js": "./js/main.js?v=1",
-  "./js/config.js": "./js/config.js?v=1",
-  "./js/bus.js": "./js/bus.js?v=1",
-  "./js/filters.js": "./js/filters.js?v=1",
-  "./js/editor.js": "./js/editor.js?v=1",
-  "./js/gestures.js": "./js/gestures.js?v=1",
-  "./js/tracking.js": "./js/tracking.js?v=1",
-  "./js/view.js": "./js/view.js?v=1",
-  "./js/icons.js": "./js/icons.js?v=1",
-  "./js/render.js": "./js/render.js?v=1",
-  "./js/pointer.js": "./js/pointer.js?v=1",
-  "./js/storage.js": "./js/storage.js?v=1",
-  "./js/app.js": "./js/app.js?v=1",
-  "./js/ui.js": "./js/ui.js?v=1"
+  "./js/main.js": "./js/main.js?v=2",
+  "./js/config.js": "./js/config.js?v=2",
+  "./js/bus.js": "./js/bus.js?v=2",
+  "./js/filters.js": "./js/filters.js?v=2",
+  "./js/editor.js": "./js/editor.js?v=2",
+  "./js/gestures.js": "./js/gestures.js?v=2",
+  "./js/tracking.js": "./js/tracking.js?v=2",
+  "./js/view.js": "./js/view.js?v=2",
+  "./js/icons.js": "./js/icons.js?v=2",
+  "./js/render.js": "./js/render.js?v=2",
+  "./js/pointer.js": "./js/pointer.js?v=2",
+  "./js/storage.js": "./js/storage.js?v=2",
+  "./js/app.js": "./js/app.js?v=2",
+  "./js/ui.js": "./js/ui.js?v=2"
 }}
 </script>
 <script type="module">import './js/main.js';</script>

@@ -54,7 +54,7 @@ export function buildUI(editor, bus, act) {
       for (const k of $('#paletteGrid').children) k.classList.toggle('hover', k === el);
     },
     pick: (x, y) => swatchAt(x, y)?.dataset.color || null,
-    blocked: (x, y) => ['#bar', '#status', '#settings', '#exportMenu'].some(id => !$(id).hidden && inRect($(id), x, y)),
+    blocked: (x, y) => ['#bar', '#status', '#pinchDiag', '#settings', '#exportMenu'].some(id => !$(id).hidden && inRect($(id), x, y)),
     toast(txt) {
       const t = $('#toast');
       t.textContent = txt; t.classList.add('show');
@@ -73,6 +73,19 @@ export function buildUI(editor, bus, act) {
       }
       $('#bUndo').disabled = !editor.canUndo; $('#bRedo').disabled = !editor.canRedo;
       $('#size').value = editor.doc.w;
+    },
+    // diagnóstico da pinça: por mão, valor/limite agora, o que bloqueia e a tentativa mais próxima dos últimos segundos
+    pinchDiag(engine) {
+      const n = (v, d) => v.toFixed(d).replace('.', ','), rows = $('#pinchDiag').children;
+      const vals = o => `${n(o.ratio, 2)}/${n(o.lim.in2, 2)} · ` + (o.cm === null ? 'sem 3D' : `${n(o.cm, 1)}/${n(o.lim.in3 * 100, 1)} cm`);
+      const set = (i, txt, cls = '') => { if (rows[i].textContent !== txt) rows[i].textContent = txt; rows[i].className = cls; };
+      for (const [i, [role, name]] of [['draw', 'desenho'], ['tools', 'apoio  ']].entries()) {
+        const h = engine.view.hands.find(k => k.role === role), b = engine.best[role];
+        const state = h && (!h.pinch ? h.blocks.join(', ') || 'confirmando'
+          : engine.view.mode === 'release' ? 'PINÇA, solte as duas mãos' : role === 'tools' && engine.view.mode !== 'zoom' ? 'PINÇA (não desenha)' : 'PINÇA');
+        set(i * 2, `${name} ` + (h ? `${vals(h)} · ${state}` : 'mão não vista'), h?.pinch ? 'ok' : h ? 'now' : '');
+        set(i * 2 + 1, b ? `  melhor ${vals(b)} · ${b.blocks.join(', ') || 'ok'}` : '');
+      }
     },
     status({fps, reads, gap, ms, info, hands, camera}) {
       $('#sTool').textContent = TOOL_NAME[editor.tool];

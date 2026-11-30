@@ -43,9 +43,9 @@ test('pinça abaixa e solta a caneta uma vez; 1 leitura de ruído não faz nada'
   r.run(300, R({pinch: .01})); assert.equal(r.n('penUp'), 1); assert.equal(r.n('penDown'), 1);
 });
 
-test('histerese: no meio do caminho (0,28–0,45) mantém o estado', () => {
+test('histerese: entre os limites de entrar e sair mantém o estado', () => {
   const k = v => { for (let p = 0; p <= 1; p += .002) { const h = R({pinch: p}); const d = Math.hypot(h.pts[4].x - h.pts[8].x, h.pts[4].y - h.pts[8].y) / 100; if (d < v) return p; } };
-  const r = rig(), mid = k(.36);
+  const r = rig(), mid = k((CONFIG.pinch.in2d + CONFIG.pinch.out2d) / 2);
   r.run(300, R({pinch: .01})); r.run(600, R({pinch: mid})); assert.equal(r.n('penDown'), 0);
   r.run(300, R(PINCH)); r.run(600, R({pinch: mid})); assert.equal(r.n('penDown'), 1); assert.equal(r.n('penUp'), 0);
 });

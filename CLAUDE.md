@@ -15,7 +15,7 @@ node --test tests/*.test.mjs    # editor, view e gestos com landmarks simulados 
 ```
 
 - Câmera só em contexto seguro (`https://` ou `localhost`). No iPhone é preciso https.
-- `?debug=1` expõe `window.pda` (`engine, editor, view, app, ui, tracker, feed…`). `pda.feed({hands, t}, t)` injeta mãos simuladas; `tests/mao-simulada.mjs` as gera.
+- `?debug=1` expõe `window.pda` (`engine, editor, view, app, ui, tracker, feed…`). `pda.feed({hands, t}, t)` injeta mãos simuladas; `tests/mao-simulada.mjs` as gera. `tests/mao-3d.mjs` gera mãos 3D com ruído e ângulos (usada em `pinca.test.mjs`).
 - As mãos simuladas provam a lógica, não a calibração: a câmera real tem tremor, oclusão e profundidade que elas não têm.
 
 ## Stack
@@ -57,7 +57,8 @@ Histórico (100 passos): um traço = `{layer, idx, before, after}` só com os pi
 Mão que desenha = direita (Ajustes → canhoto inverte).
 
 - **Cursor**: ponta do indicador (8) com One Euro. Enquanto a pinça está *fechando* (distância caindo rápido) o cursor fica onde apontava e só acompanha a base do dedo (5), porque a ponta anda sozinha. Ao confirmar, congela `freezeMs` e depois segue o ponto médio 4–8 relativo a esse ponto. Ao abrir, segura até confirmar e volta suave à ponta.
-- **Pinça** = caneta. Limiares 2D do usuário (.28/.45) **mais** as proteções da Harpa: 3D < 5 cm / > 7,5 cm, ponta com ponta (polegar mais perto de 8 que de 6/7), mão quase parada para entrar, 2 leituras para entrar e 3 para sair, 300 ms de tolerância se a mão some. Punho e indicador dobrado não são pinça.
+- **Pinça** = caneta. Valores da Harpa: 2D < .38 / > .55 e 3D < 5 / > 7,5 cm (os .28/.45 da v1 e a exigência de indicador esticado quase nunca deixavam a pinça entrar). Tamanho da mão na imagem = maior entre 0–9 e a largura da palma × `palmRatio` (aguenta mão inclinada). Para entrar: 2 leituras boas em 3, ponta com ponta (média de 3 leituras), palma não rápida e indicador não *recolhido* (ponta longe de encostar no pulso; dobrar é normal na pinça). Para sair: 3 leituras seguidas. Se a mão vira punho até `fistCancelMs` depois de abaixar a caneta, o traço é cancelado. 300 ms de tolerância se a mão some.
+- **Diagnóstico**: no topo da tela, por mão, razão 2D, cm e o que bloqueia a pinça; lembra a tentativa mais próxima por `bestMs`. Ajustes → sensibilidade multiplica os quatro limites de distância (`pinch.sens`).
 - **Mão de apoio**: 1 lápis, 2 borracha, 3 balde, 4 conta-gotas, 5 paleta; 300 ms estável e ≥ 3 leituras; cada pose vale uma vez (mudar de pose ou fechar a mão rearma). O polegar só conta para separar 4 de 5. Não vale durante traço ou zoom, nem logo depois de abrir uma pinça (a pose em que a mão ficou é ignorada até mudar).
 - **Duas pinças**: zoom (distância) e pan (ponto médio). Se a segunda chega até 400 ms depois da primeira, o traço começado é **cancelado**; depois disso, é ignorada até soltar. Ao terminar, é preciso soltar as duas mãos antes de desenhar.
 - **Punho 1 s** (qualquer mão): desfazer, com anel; precisa abrir a mão para repetir; não vale com alguma pinça fechada.
@@ -71,10 +72,16 @@ O quadro enviado ao MediaPipe é sempre o **cru** da câmera (o espelho é só v
 
 | Parâmetro | Valor | Se… |
 |---|---|---|
-| `pinch.in2d` / `out2d` | .28 / .45 | pinça difícil de fechar: suba `in2d` (Harpa: .38). Solta sozinha: suba `out2d` (Harpa: .55) |
-| `pinch.use3d`, `in3d` / `out3d` | true, .05 / .075 m | idem, pela distância real (3 cm na Harpa ficou difícil) |
-| `pinch.framesIn` / `framesOut` | 2 / 3 | latência × falsos toques |
-| `pinch.maxMove` | .35 × mão/leitura | pinça não entra com a mão andando: suba |
+| `pinch.sens` | 1 | pinça difícil: suba (Ajustes, .7 a 1.4) |
+| `pinch.in2d` / `out2d` | .38 / .55 | "longe na imagem": suba `in2d`. Solta sozinha: suba `out2d` |
+| `pinch.near3d` / `near2d` / `palmRatio` | .035 m / 1.35 / 1.4 | folga do limite 2D quando o 3D diz que está perto; escala com a mão inclinada |
+| `pinch.use3d`, `in3d` / `out3d` | true, .05 / .075 m | "longe em cm": suba `in3d` (3 cm na Harpa ficou difícil) |
+| `pinch.framesIn` / `windowIn` / `framesOut` | 2 / 3 / 3 | latência × falsos toques |
+| `pinch.tipMargin` / `tipSure` | 1 / .8 | "polegar na lateral" em pinça real: suba |
+| `pinch.maxSpeed` | 9 mãos/s (palma) | "mão rápida" em pinça real: suba |
+| `pinch.tuck` / `tuckFist` | .8 / .94 | "indicador recolhido" ou "punho" em pinça real: desça; punho pinta: suba |
+| `pinch.tuckOut` / `tuckOutSide` / `fistCancelMs` | .86 / .97 / 500 ms | punho no meio do traço encerra (ou cancela) |
+| `pinch.bestMs` | 8000 | memória do diagnóstico |
 | `cursor.minCutoff`, `dCutoff` | 1.3, 1 Hz | cursor treme parado: desça `minCutoff`; arrasta: suba |
 | `cursor.beta` | 4 | atrasa em movimento rápido: suba; treme em movimento: desça |
 | `cursor.snap` | .2 célula | cursor pisca entre duas células: suba |
@@ -82,7 +89,7 @@ O quadro enviado ao MediaPipe é sempre o **cru** da câmera (o espelho é só v
 | `cursor.closeRatio` / `closeDrop` | .6 / .12 | cursor pula antes da pinça: suba `closeRatio`; trava sem querer: desça |
 | `cursor.closeWindowMs` / `closeMaxMs` / `blendMs` | 200 / 400 / 120 | janela de "fechando", duração máxima e volta à ponta do dedo |
 | `cursor.maxJump` | 1.2 × mão | risco atravessando a tela depois de perder a mão: desça |
-| `finger.*` | 1.1, .8, 1.1, .45, 1 | contagem errada: `tipOverPip`/`straight` (dedos), `thumbOut`/`thumbAway` (4 × 5), `curl` (punho; menor = mais exigente) |
+| `finger.*` | 1.1, .8, 1.1, .45, 1, 1 | contagem errada: `tipOverPip`/`straight` (dedos), `thumbOut`/`thumbAway` (4 × 5), `curl` e `fistReach` (punho; menor = mais exigente) |
 | `select.holdMs` / `minReads` / `cooldownMs` | 300 / 3 / 600 | ferramenta troca sem querer: suba |
 | `fist.holdMs` / `gapMs` / `rearmMs` | 1000 / 150 / 250 | tempo do desfazer, ruído tolerado, tempo aberto para repetir |
 | `fist.minReads` / `showAfterMs` | 5 / 150 | leituras mínimas de punho; atraso do anel |

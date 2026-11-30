@@ -14,7 +14,7 @@ import {autosave, loadDoc, loadPrefs, savePrefs, exportPng, toPngBlob} from './s
 // a versão vem do "?v=N" do import map: é o único lugar onde ela é definida
 const VERSION = 'v' + (new URL(import.meta.url).searchParams.get('v') || 'dev');
 const $ = s => document.querySelector(s);
-const prefs = {opacity: 35, hideCam: false, grid: true, skel: true, left: false, flip: false, ...loadPrefs()};
+const prefs = {opacity: 35, hideCam: false, grid: true, skel: true, sens: 100, diag: true, left: false, flip: false, ...loadPrefs()};
 
 const bus = new Bus(), editor = new Editor({historyLimit: CONFIG.history}), view = new View();
 editor.load(loadDoc());
@@ -47,7 +47,7 @@ bindPointer($('#fx'), bus);
 /* ---------- tela ---------- */
 function layout() {
   renderer.resize();
-  const top = $('#status').getBoundingClientRect().bottom, bar = $('#bar').getBoundingClientRect().top, m = 10;
+  const top = Math.max($('#status').getBoundingClientRect().bottom, $('#pinchDiag').getBoundingClientRect().bottom), bar = $('#bar').getBoundingClientRect().top, m = 10;
   view.setArea({x: m, y: top + m, w: Math.max(50, innerWidth - 2 * m), h: Math.max(50, bar - top - 2 * m)});
   document.documentElement.style.setProperty('--barH', innerHeight - bar + 'px');
   renderer.dirty = true;
@@ -60,15 +60,24 @@ new ResizeObserver(layout).observe($('#bar'));
 function applyPrefs() {
   $('#v').style.opacity = prefs.hideCam ? 0 : prefs.opacity / 100;
   $('#oOpacity').value = prefs.opacity;
+  $('#oSens').value = prefs.sens; $('#vSens').textContent = prefs.sens + '%';
+  CONFIG.pinch.sens = prefs.sens / 100;
+  diagVisible();
   for (const [id, k] of Object.entries(CHECKS)) $(id).checked = prefs[k];
   renderer.opts.grid = prefs.grid; renderer.opts.skel = prefs.skel; renderer.dirty = true;
   engine.setLeftHanded(prefs.left);
   if (CONFIG.track.flipLabels !== prefs.flip) { engine.reset(); CONFIG.track.flipLabels = prefs.flip; }
   savePrefs(prefs);
 }
-const CHECKS = {'#oHide': 'hideCam', '#oGrid': 'grid', '#oSkel': 'skel', '#oLeft': 'left', '#oFlip': 'flip'};
+// só aparece com a câmera ligada; ocupa espaço no topo, então muda a área do desenho
+function diagVisible() {
+  const hide = !(prefs.diag && tracker.active);
+  if ($('#pinchDiag').hidden !== hide) { $('#pinchDiag').hidden = hide; layout(); }
+}
+const CHECKS = {'#oDiag': 'diag', '#oHide': 'hideCam', '#oGrid': 'grid', '#oSkel': 'skel', '#oLeft': 'left', '#oFlip': 'flip'};
 for (const [id, k] of Object.entries(CHECKS)) $(id).onchange = e => { prefs[k] = e.target.checked; applyPrefs(); };
 $('#oOpacity').oninput = e => { prefs.opacity = +e.target.value; applyPrefs(); };
+$('#oSens').oninput = e => { prefs.sens = +e.target.value; applyPrefs(); };
 $('#bMirror').onclick = () => { tracker.setMirror(!tracker.mirror); engine.reset(); };
 $('#bCam').onclick = async () => {
   engine.reset();
@@ -80,6 +89,7 @@ $('#bCamToggle').onclick = async () => {
 function camButtons() {
   $('#bCamToggle').textContent = tracker.active ? 'Desligar câmera' : 'Ligar câmera';
   $('#bCam').disabled = $('#bMirror').disabled = !tracker.active;
+  diagVisible();
 }
 async function startCamera(say) {
   try {
@@ -110,7 +120,7 @@ $('#startTouch').onclick = enter;
 
 /* ---------- laço ---------- */
 const minMs = matchMedia('(pointer: coarse)').matches ? CONFIG.fps.coarse : CONFIG.fps.fine;
-let lastDraw = 0, frames = 0, reads = 0, lastRead = 0, gap = 0, statT = performance.now();
+let lastDraw = 0, frames = 0, reads = 0, lastRead = 0, gap = 0, statT = performance.now(), diagT = 0;
 function feed(r, now) {                    // leitura nova das mãos (da câmera ou simulada)
   engine.update(r.hands, r.t, Math.min(innerWidth, innerHeight));
   reads++; if (lastRead) gap = Math.max(gap, now - lastRead); lastRead = now;
@@ -126,6 +136,7 @@ function loop(now) {
       hands: engine.view.hands.map(h => h.role), camera: tracker.active});
     frames = reads = gap = 0; statT = now;
   }
+  if (now - diagT >= 100 && !$('#pinchDiag').hidden) { diagT = now; ui.pinchDiag(engine); }
   if (!fresh && now - lastDraw < minMs - 2) return;
   lastDraw = now; frames++;
   renderer.drawArt();
