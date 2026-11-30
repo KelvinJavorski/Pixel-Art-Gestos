@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#171329">
+<title>Pixel de Ar</title>
+<style>
+:root{--bg:#171329;--panel:#231d3d;--line:#453a70;--ink:#f3f0ff;--dim:#a99fd0;--mint:#5ff0b8;--sun:#ffc857;--mono:ui-monospace,Menlo,Consolas,monospace}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.4 -apple-system,system-ui,sans-serif;overflow:hidden;
+  -webkit-user-select:none;user-select:none;overscroll-behavior:none;touch-action:none}
+[hidden]{display:none!important}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+video.mirror{transform:scaleX(-1)}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#art{pointer-events:none}
+#fx{touch-action:none;cursor:crosshair}
+button,select,input{font:inherit;color:inherit}
+button,select{background:var(--panel);border:2px solid var(--line);border-radius:3px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--sun);outline-offset:2px}
+button:disabled{opacity:.35;cursor:default}
+
+#status{position:fixed;top:0;left:0;right:0;display:flex;gap:6px 12px;align-items:center;pointer-events:none;white-space:nowrap;overflow:hidden;
+  padding:calc(6px + env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) 4px max(10px,env(safe-area-inset-left));
+  font:12px var(--mono);color:var(--dim);background:rgba(23,19,41,.6)}
+#status b{color:var(--ink);font-weight:600}
+#sColor{width:12px;height:12px;border:1px solid var(--ink);flex:none}
+#sHand{overflow:hidden;text-overflow:ellipsis}
+#sFps{margin-left:auto}
+
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;flex-direction:column;gap:6px;background:var(--bg);border-top:2px solid var(--line);
+  padding:8px max(10px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+.row{display:flex;gap:6px;align-items:center}
+#colors{min-width:0}
+#strip{display:flex;gap:4px;overflow-x:auto;touch-action:pan-x;padding:3px;flex:1 1 auto;scrollbar-width:none;min-width:0}
+#strip::-webkit-scrollbar{display:none}
+#strip button{flex:1 0 30px;max-width:44px;height:32px;border-width:2px;border-color:rgba(255,255,255,.18);padding:0}
+#strip button.on,#paletteGrid button.on{box-shadow:0 0 0 2px var(--ink);border-color:var(--bg)}
+#swatchNow{flex:none;width:48px;height:38px;border-color:var(--ink);padding:0}
+.add{flex:none;position:relative;width:38px;height:38px;display:grid;place-items:center;background:var(--panel);border:2px dashed var(--dim);border-radius:3px;font:20px/1 var(--mono);cursor:pointer}
+.add input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#actions{flex-wrap:wrap;justify-content:center}
+#tools{display:flex;gap:4px}
+#actions button{position:relative;width:44px;height:44px;padding:0;display:grid;place-items:center}
+#actions button svg{width:24px;height:24px;fill:currentColor}
+#actions button.on{background:var(--mint);border-color:var(--mint);color:#0c2a1f}
+#tools i{position:absolute;right:3px;bottom:0;font:10px var(--mono);opacity:.75}
+#size{height:44px;padding:0 6px;font:13px var(--mono)}
+.gap{width:8px}
+
+.pop{position:fixed;right:max(10px,env(safe-area-inset-right));bottom:calc(var(--barH,130px) + 8px);background:var(--panel);border:2px solid var(--line);border-radius:3px;padding:12px;display:grid;gap:8px;
+  max-width:calc(100vw - 20px);max-height:calc(100dvh - var(--barH,130px) - 50px);overflow-y:auto;touch-action:pan-y}
+.pop button{padding:8px 14px;min-height:44px;background:var(--bg)}
+.pop label{display:flex;gap:10px;align-items:center;min-height:36px}
+.pop input[type=checkbox]{width:20px;height:20px;accent-color:var(--mint)}
+.pop input[type=range]{flex:1;min-width:120px;accent-color:var(--mint)}
+#settings{width:320px}
+#diag{font:11px var(--mono);color:var(--dim);margin:0}
+#bClear{display:flex;gap:8px;align-items:center;justify-content:center}
+#bClear svg{width:18px;height:18px;fill:currentColor}
+
+#palette{position:fixed;inset:calc(30px + env(safe-area-inset-top)) 0 var(--barH,130px);display:grid;place-content:center;gap:8px;background:rgba(18,15,34,.6);padding:8px}
+#palette p{margin:0;text-align:center;font:13px var(--mono)}
+#paletteGrid{display:grid;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));gap:8px;width:min(94vw,720px);height:min(calc(100dvh - var(--barH,130px) - 90px - env(safe-area-inset-top)),calc(var(--rows,4)*92px));padding:4px}
+#paletteGrid button{min-height:0;border:3px solid rgba(255,255,255,.25)}
+#paletteGrid button.hover{border-color:var(--sun);transform:scale(1.08)}
+
+#toast{position:fixed;left:50%;top:calc(44px + env(safe-area-inset-top));transform:translate(-50%,-8px);opacity:0;transition:.15s;pointer-events:none;
+  background:var(--sun);color:#2b1d00;font:600 14px var(--mono);padding:8px 14px;border-radius:3px;max-width:90vw;text-align:center}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+
+#intro{position:fixed;inset:0;overflow:auto;touch-action:pan-y;background:var(--bg);padding:calc(24px + env(safe-area-inset-top)) 22px calc(24px + env(safe-area-inset-bottom));display:grid;align-content:safe center;justify-items:center}
+#intro>div{max-width:34em;display:grid;gap:14px}
+#intro h1{margin:0;font:700 clamp(34px,9vw,56px)/1 var(--mono);letter-spacing:-.04em;color:var(--mint)}
+#intro h1 small{font:12px var(--mono);letter-spacing:0;color:var(--dim)}
+#intro ul{margin:0;padding:0;list-style:none;display:grid;gap:8px;color:#d6cff2}
+#intro li{display:grid;grid-template-columns:8.5em 1fr;gap:10px}
+#intro li b{color:var(--sun);font-weight:600}
+#intro .go{display:flex;gap:10px;flex-wrap:wrap}
+#intro button{padding:12px 20px;min-height:48px}
+#start{background:var(--mint);border-color:var(--mint);color:#0c2a1f;font-weight:650}
+#msg{margin:0;min-height:1.4em;color:var(--sun)}
+@media(max-height:480px){
+  #bar{flex-direction:row;align-items:center}
+  #colors{flex:1 1 0}#actions{flex-wrap:nowrap}
+  #actions button{width:38px;height:38px}#size{height:38px}.gap{display:none}
+}
+@media(max-width:480px){#actions{gap:4px}#actions button{width:40px}.gap{display:none}}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+</head>
+<body>
+<video id="v" playsinline muted autoplay></video>
+<canvas id="art"></canvas>
+
+<div id="palette" hidden>
+  <p>Aponte e faça pinça na cor (ou toque)</p>
+  <div id="paletteGrid"></div>
+</div>
+<canvas id="fx"></canvas>
+
+<div id="status">
+  <span id="sColor"></span><b id="sTool"></b><span id="sHand"></span><span id="sFps"></span><span id="sVer"></span>
+</div>
+
+<div id="bar">
+  <div class="row" id="colors">
+    <button id="swatchNow" title="Cor atual · abrir paleta" aria-label="Cor atual, abrir paleta"></button>
+    <div id="strip"></div>
+    <label class="add" title="Adicionar cor">+<input type="color" id="addColor" value="#7f5fff" aria-label="Adicionar cor"></label>
+  </div>
+  <div class="row" id="actions">
+    <div id="tools"></div>
+    <span class="gap"></span>
+    <button id="bUndo" data-icon="desfazer" title="Desfazer (Ctrl+Z)" aria-label="Desfazer"></button>
+    <button id="bRedo" data-icon="refazer" title="Refazer (Ctrl+Y)" aria-label="Refazer"></button>
+    <span class="gap"></span>
+    <button id="bCenter" data-icon="centro" title="Centralizar (0)" aria-label="Centralizar"></button>
+    <select id="size" title="Tamanho do desenho" aria-label="Tamanho do desenho">
+      <option value="16">16×16</option><option value="32">32×32</option><option value="64">64×64</option>
+    </select>
+    <button id="bExport" data-icon="exportar" title="Exportar PNG" aria-label="Exportar PNG"></button>
+    <button id="bSettings" data-icon="ajustes" title="Ajustes" aria-label="Ajustes"></button>
+  </div>
+</div>
+
+<div id="exportMenu" class="pop" hidden>
+  <button data-export="1">PNG 1× (tamanho real)</button>
+  <button data-export="8">PNG 8× (ampliado)</button>
+</div>
+
+<div id="settings" class="pop" hidden>
+  <label>Câmera ao fundo <input type="range" id="oOpacity" min="5" max="100" step="5" aria-label="Opacidade da câmera"></label>
+  <label><input type="checkbox" id="oHide"> Esconder vídeo (gestos continuam)</label>
+  <label><input type="checkbox" id="oGrid"> Mostrar grade</label>
+  <label><input type="checkbox" id="oSkel"> Mostrar esqueleto das mãos</label>
+  <label><input type="checkbox" id="oLeft"> Sou canhoto (desenhar com a esquerda)</label>
+  <label><input type="checkbox" id="oFlip"> Trocar mãos (se estiverem invertidas)</label>
+  <button id="bCamToggle">Ligar câmera</button>
+  <button id="bCam">Próxima câmera</button>
+  <button id="bMirror">Espelhar</button>
+  <button id="bClear" data-icon="limpar">Limpar desenho</button>
+  <p id="diag"></p>
+</div>
+
+<div id="toast" role="status"></div>
+
+<div id="intro"><div>
+  <h1>Pixel de Ar <small id="ver"></small></h1>
+  <ul>
+    <li><b>Apontar</b><span>A mão direita move o cursor com o indicador.</span></li>
+    <li><b>Pinça</b><span>Polegar + indicador abaixa a caneta enquanto estiver fechada.</span></li>
+    <li><b>Dedos da esquerda</b><span>1 lápis, 2 borracha, 3 balde, 4 conta-gotas, 5 paleta.</span></li>
+    <li><b>Duas pinças</b><span>Afaste, aproxime ou mova para dar zoom e deslocar.</span></li>
+    <li><b>Punho por 1 s</b><span>Desfaz. Um anel mostra quanto falta.</span></li>
+    <li><b>Toque e mouse</b><span>Também funcionam o tempo todo, para os detalhes.</span></li>
+  </ul>
+  <div class="go">
+    <button id="start">Começar com a câmera</button>
+    <button id="startTouch">Só toque ou mouse</button>
+  </div>
+  <p id="msg"></p>
+</div></div>
+
+<script type="importmap">
+{"imports": {
+  "./js/main.js": "./js/main.js?v=1",
+  "./js/config.js": "./js/config.js?v=1",
+  "./js/bus.js": "./js/bus.js?v=1",
+  "./js/filters.js": "./js/filters.js?v=1",
+  "./js/editor.js": "./js/editor.js?v=1",
+  "./js/gestures.js": "./js/gestures.js?v=1",
+  "./js/tracking.js": "./js/tracking.js?v=1",
+  "./js/view.js": "./js/view.js?v=1",
+  "./js/icons.js": "./js/icons.js?v=1",
+  "./js/render.js": "./js/render.js?v=1",
+  "./js/pointer.js": "./js/pointer.js?v=1",
+  "./js/storage.js": "./js/storage.js?v=1",
+  "./js/app.js": "./js/app.js?v=1",
+  "./js/ui.js": "./js/ui.js?v=1"
+}}
+</script>
+<script type="module">import './js/main.js';</script>
+</body>
+</html>
